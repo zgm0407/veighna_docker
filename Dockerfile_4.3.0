@@ -1,0 +1,148 @@
+# 阶段1：构建环境 - 安装所有编译依赖和Python包
+FROM zgm0407/ubuntu-xrdp-openbox:latest as builder
+
+# 环境变量
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+ENV LD_LIBRARY_PATH=/usr/local/lib
+
+# 安装系统编译依赖
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    wget build-essential python3 python3-dev python3-pip \
+    libxcb-cursor0 libxkbcommon-x11-0 libxcb-xinerama0 libxcb-randr0 \
+    libxcb-shape0 libxcb-xfixes0 libxcb-sync1 libxcb-shm0 \
+    libxcb-keysyms1 libxcb-icccm4 libx11-xcb1 libxrender1 \
+    libxrandr2 libxfixes3 libxi6 libxtst6 libsm6 libice6 \
+    libglib2.0-0 qt6-qpa-plugins && \
+    # 配置PyPI源
+    pip3 config set global.index-url https://mirrors.aliyun.com/pypi/simple/ && \
+    pip3 config set global.trusted-host mirrors.aliyun.com && \
+    pip3 config set global.timeout 600 && \
+    pip3 config set global.retries 20
+
+# 编译安装TA-Lib C++库
+RUN pip3 install --break-system-packages numpy==2.2.3 && \
+    wget https://pip.vnpy.com/colletion/ta-lib-0.6.4-src.tar.gz && \
+    tar -xf ta-lib-0.6.4-src.tar.gz && rm ta-lib-0.6.4-src.tar.gz && \
+    cd ta-lib-0.6.4 && \
+    ./configure --prefix=/usr/local && \
+    make -j$(nproc) && \
+    make install && cd .. && rm -rf ta-lib-0.6.4
+
+# 安装TA-Lib Python绑定和基础GUI依赖
+RUN pip3 install --break-system-packages --no-cache-dir --timeout 1200 \
+    ta-lib==0.6.4 pyside6 tzlocal
+
+WORKDIR /home/veighna
+
+# 下载并安装vnpy核心
+RUN wget https://github.com/vnpy/vnpy/archive/refs/tags/4.3.0.tar.gz && \
+    tar -xf 4.3.0.tar.gz && rm 4.3.0.tar.gz && \
+    cd vnpy-4.3.0 && pip3 install --break-system-packages --no-cache . && \
+    # 保存启动脚本和图标
+    mkdir -p /output/home/veighna && \
+    mv examples/veighna_trader/run.py /output/home/veighna/run.py && \
+    mv vnpy/trader/ui/ico/vnpy.ico /output/home/veighna/vnpy.ico && \
+    cd .. && rm -rf vnpy-4.3.0
+
+# 安装策略回测相关模块
+RUN pip3 install --break-system-packages --no-cache-dir --timeout 1200 \
+    vnpy-algotrading \
+    vnpy-chartwizard \
+    vnpy-ctabacktester \
+    vnpy-ctastrategy \
+    vnpy-portfoliostrategy
+
+# 安装数据管理相关模块
+RUN pip3 install --break-system-packages --no-cache-dir --timeout 1200 \
+    vnpy \
+    vnpy-xt \
+    vnpy-datamanager \
+    vnpy-datarecorder \
+    vnpy-rqdata \
+    vnpy-tushare
+
+# 安装账户风控相关模块
+RUN pip3 install --break-system-packages --no-cache-dir --timeout 1200 \
+    vnpy-paperaccount \
+    vnpy-portfoliomanager \
+    vnpy-spreadtrading
+
+# 安装数据库网关相关模块
+RUN pip3 install --break-system-packages --no-cache-dir --timeout 1200 \
+    vnpy-mysql \
+    vnpy-rpcservice \
+    vnpy-sqlite \
+    vnpy-mongodb \
+    vnpy-postgresql
+
+# 安装国内柜台C++扩展
+RUN pip3 install --break-system-packages --no-cache-dir --timeout 1200 \
+    vnpy-ctp \
+    vnpy-ctptest \
+    vnpy-rohon \
+    vnpy-tora \
+    vnpy-xtp \
+    vnpy-emt \
+    vnpy-tts \
+    vnpy-riskmanager
+
+# 收集需要复制到运行环境的文件
+RUN mkdir -p /output/usr/local/lib /output/usr/local/lib/python3.12 && \
+    # 复制TA-Lib等编译好的C++库
+    cp -a /usr/local/lib/* /output/usr/local/lib/ && \
+    # 复制所有Python包
+    cp -a /usr/local/lib/python3.12/dist-packages /output/usr/local/lib/python3.12/ && \
+    # 获取Python版本信息并创建路径配置
+    PYTHON_VERSION=$(python3 -c "import sys; print(f'{sys.version_info.major}.{sys.version_info.minor}')") && \
+    mkdir -p /output/usr/local/lib/python$PYTHON_VERSION/dist-packages && \
+    echo "/home/veighna" > /output/usr/local/lib/python$PYTHON_VERSION/dist-packages/vnpy.pth
+
+# 阶段2：运行环境 - 只复制必要的运行时文件
+FROM zgm0407/ubuntu-xrdp-openbox:latest
+
+LABEL maintainer="veighna fun"
+LABEL description="Veighna Trader 4.3.0 量化交易平台（多阶段优化版）"
+LABEL version="4.3.0"
+
+# 环境变量
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+ENV LD_LIBRARY_PATH=/usr/local/lib
+
+# 安装运行时必要的系统依赖（轻量，不含编译工具）
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    python3 python3-pip libxcb-cursor0 libxkbcommon-x11-0 \
+    libxcb-xinerama0 libxcb-randr0 libxcb-shape0 libxcb-xfixes0 \
+    libxcb-sync1 libxcb-shm0 libxcb-keysyms1 libxcb-icccm4 \
+    libx11-xcb1 libxrender1 libxrandr2 libxfixes3 libxi6 \
+    libxtst6 libsm6 libice6 libglib2.0-0 qt6-qpa-plugins && \
+    # 配置PyPI源
+    pip3 config set global.index-url https://mirrors.aliyun.com/pypi/simple/ && \
+    pip3 config set global.trusted-host mirrors.aliyun.com && \
+    # 清理系统缓存
+    apt-get clean && apt-get autoremove -y && \
+    rm -rf /var/lib/apt/lists/* /var/log/* /root/.cache/pip/* /tmp/* /var/tmp/*
+
+# 从构建阶段复制编译好的文件
+COPY --from=builder /output/usr/local/lib /usr/local/lib
+COPY --from=builder /output/home/veighna /home/veighna
+
+# 运行ldconfig确保库能被找到
+RUN ldconfig && \
+    # 创建桌面快捷方式
+    mkdir -p /etc/skel/Desktop && \
+    echo '[Desktop Entry]' > /etc/skel/Desktop/VeighnaTrader.desktop && \
+    echo 'Name=Veighna Trader' >> /etc/skel/Desktop/VeighnaTrader.desktop && \
+    echo 'Comment=Veighna Quantitative Trading Platform' >> /etc/skel/Desktop/VeighnaTrader.desktop && \
+    echo 'Exec=python3 /home/veighna/run.py' >> /etc/skel/Desktop/VeighnaTrader.desktop && \
+    echo 'Icon=/home/veighna/vnpy.ico' >> /etc/skel/Desktop/VeighnaTrader.desktop && \
+    echo 'Terminal=false' >> /etc/skel/Desktop/VeighnaTrader.desktop && \
+    echo 'Type=Application' >> /etc/skel/Desktop/VeighnaTrader.desktop && \
+    echo 'Categories=Office;Finance;' >> /etc/skel/Desktop/VeighnaTrader.desktop && \
+    chmod +x /etc/skel/Desktop/VeighnaTrader.desktop
+
+# 继承基础镜像的启动脚本
+ENTRYPOINT ["/usr/bin/run.sh"]

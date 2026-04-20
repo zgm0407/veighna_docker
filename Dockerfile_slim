@@ -1,0 +1,85 @@
+# 阶段1：运行环境 - 直接从原版镜像复制必要文件，不需要中间过渡
+FROM zgm0407/ubuntu-xrdp-openbox:latest
+
+LABEL maintainer="veighna fun"
+LABEL description="Veighna Trader 4.3.0 量化交易平台（极简优化版）"
+LABEL version="4.3.0-slim"
+
+# 环境变量（和基础镜像完全一致）
+ENV PYTHONDONTWRITEBYTECODE=1
+ENV PYTHONUNBUFFERED=1
+ENV LD_LIBRARY_PATH=/usr/local/lib:/usr/local/lib/python3.12/dist-packages/vnpy_ctp/api:/usr/local/lib/python3.12/dist-packages/vnpy_xtp/api
+# 国标GB18030编码
+ENV LANG=zh_CN.GB18030
+ENV LC_ALL=zh_CN.GB18030
+ENV LANGUAGE=zh_CN:zh:en_US:en
+
+# 安装运行时必要的系统依赖（只保留运行时需要的库，剔除所有编译工具）
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends \
+    python3 python3-pip \
+    # QT图形界面依赖
+    libxcb-cursor0 libxkbcommon-x11-0 libxcb-xinerama0 libxcb-randr0 \
+    libxcb-shape0 libxcb-xfixes0 libxcb-sync1 libxcb-shm0 \
+    libxcb-keysyms1 libxcb-icccm4 libx11-xcb1 libxrender1 \
+    libxrandr2 libxfixes3 libxi6 libxtst6 libsm6 libice6 \
+    libglib2.0-0 qt6-qpa-plugins \
+    # 数据库连接依赖
+    libmysqlclient21 libpq5 \
+    libgomp1 \
+    && \
+    # 配置PyPI源
+    pip3 config set global.index-url https://mirrors.aliyun.com/pypi/simple/ && \
+    pip3 config set global.trusted-host mirrors.aliyun.com && \
+    # 彻底清理系统缓存
+    apt-get clean && apt-get autoremove -y && \
+    rm -rf /var/lib/apt/lists/* /var/log/* /root/.cache/pip/* /tmp/* /var/tmp/*
+
+# 1. 复制系统级Python库
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /usr/lib/python3/dist-packages /usr/lib/python3/dist-packages
+
+# 2. 复制vnpy核心和策略模块
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /usr/local/lib/python3.12/dist-packages/vnpy /usr/local/lib/python3.12/dist-packages/vnpy
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /usr/local/lib/python3.12/dist-packages/vnpy-4.3.0.dist-info /usr/local/lib/python3.12/dist-packages/vnpy-4.3.0.dist-info
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /usr/local/lib/python3.12/dist-packages/vnpy_algotrading* /usr/local/lib/python3.12/dist-packages/
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /usr/local/lib/python3.12/dist-packages/vnpy_ctastrategy* /usr/local/lib/python3.12/dist-packages/
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /usr/local/lib/python3.12/dist-packages/vnpy_portfoliostrategy* /usr/local/lib/python3.12/dist-packages/
+
+# 3. 复制CTP接口相关模块
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /usr/local/lib/python3.12/dist-packages/vnpy_ctp* /usr/local/lib/python3.12/dist-packages/
+
+# 4. 复制数据和其他功能模块
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /usr/local/lib/python3.12/dist-packages/vnpy_datamanager* /usr/local/lib/python3.12/dist-packages/
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /usr/local/lib/python3.12/dist-packages/vnpy_rqdata* /usr/local/lib/python3.12/dist-packages/
+
+# 5. 复制PySide6组件
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /usr/local/lib/python3.12/dist-packages/PySide6* /usr/local/lib/python3.12/dist-packages/
+
+# 6. 复制所有第三方依赖库（除了已经单独分层的vnpy和PySide6）
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /usr/local/lib/python3.12/dist-packages /usr/local/lib/python3.12/dist-packages
+
+# 7. 复制C++动态库
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /usr/local/lib/libta-lib* /usr/local/lib/
+
+# 8. 复制启动文件和配置
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /home/veighna/run.py /home/veighna/
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /home/veighna/vnpy.ico /home/veighna/
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /etc/skel/Desktop/VeighnaTrader.desktop /etc/skel/Desktop/
+COPY --from=zgm0407/veighna_xrdp:4.3.0 /usr/local/lib/python3.12/dist-packages/vnpy.pth /usr/local/lib/python3.12/dist-packages/
+
+# 补装缺失依赖（仅安装极小的包，速度极快）
+RUN pip3 install --break-system-packages --no-cache-dir \
+    tzlocal \
+    qasync \
+    && \
+    rm -rf /root/.cache/pip/* /tmp/* /var/tmp/*
+
+# 更新动态库缓存
+RUN ldconfig && \
+    chmod +x /home/veighna/run.py && \
+    chmod +x /etc/skel/Desktop/VeighnaTrader.desktop
+
+WORKDIR /home/veighna
+
+# 继承基础镜像的启动脚本
+ENTRYPOINT ["/usr/bin/run.sh"]
