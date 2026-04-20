@@ -67,8 +67,9 @@ COPY --from=zgm0407/veighna_xrdp:4.3.0 /home/veighna/vnpy.ico /home/veighna/
 COPY --from=zgm0407/veighna_xrdp:4.3.0 /etc/skel/Desktop/VeighnaTrader.desktop /etc/skel/Desktop/
 COPY --from=zgm0407/veighna_xrdp:4.3.0 /usr/local/lib/python3.12/dist-packages/vnpy.pth /usr/local/lib/python3.12/dist-packages/
 
-# 补装缺失依赖（仅安装极小的包，速度极快）
+# 重新安装vnpy核心（确保依赖100%完整，已安装的会自动跳过，速度极快）
 RUN pip3 install --break-system-packages --no-cache-dir \
+    vnpy==4.3.0 \
     tzlocal \
     qasync \
     && \
